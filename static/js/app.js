@@ -21,10 +21,36 @@ async function initApp() {
     await loadConversationMessages();
 }
 
+// 引擎名到显示文本的映射，沿用 HTML 里原来那几行文案（breeze 是换引擎后新增的）。
+// 列表本身由 `GET /api/tts/engines` 决定：硬编码那份和后端不一致时，
+// `select.value = 'breeze'` 会落空、下拉框显示空白，所以这里按接口重建 option。
+const TTS_ENGINE_LABELS = {
+    edge: 'edge-tts',
+    breeze: 'Breeze-TTS-2',
+    moss: 'MOSS-TTS (0.1B)',
+    qwen3: 'Qwen3-TTS',
+    'qwen3-clone': 'Qwen3-Clone (声音克隆)'
+};
+
+function fillEngineOptions(selectId, engines, current) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    engines = engines || [];
+    sel.innerHTML = '';
+    engines.forEach(function (e) {
+        const opt = document.createElement('option');
+        opt.value = e;
+        opt.textContent = TTS_ENGINE_LABELS[e] || e;
+        sel.appendChild(opt);
+    });
+    const has = function (v) { return engines.indexOf(v) >= 0; };
+    sel.value = has(current) ? current : (engines.length ? engines[0] : '');
+}
+
 async function loadTTSEngine() {
     const resp = await fetch('/api/tts/engines');
     const data = await resp.json();
-    document.getElementById('ttsEngine').value = data.current || 'edge';
+    fillEngineOptions('ttsEngine', data.engines, data.current);
 }
 
 async function loadConversationMessages() {

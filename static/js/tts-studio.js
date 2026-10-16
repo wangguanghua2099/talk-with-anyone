@@ -16,7 +16,7 @@ const TTSStudioModule = {
         try {
             const resp = await fetch('/api/tts/engines');
             const data = await resp.json();
-            document.getElementById('studioEngine').value = data.current || 'edge';
+            fillEngineOptions('studioEngine', data.engines, data.current);
             await this.loadVoices();
         } catch (e) {
             console.error('加载引擎失败:', e);
