@@ -43,6 +43,19 @@ class TTSManager:
             print(f"[TTS] 预加载引擎: {self.get_current_engine_name()}")
             engine.preload()
 
+    def precompute_moss_voice_codes(self, audio_path):
+        """上传自定义音色后，后台预计算 MOSS 克隆 codes（CPU 编码一次并落盘）。
+
+        失败只记日志，不影响上传流程；MOSS 未配置模型目录时静默跳过。
+        """
+        try:
+            self._ensure_engines()
+            moss = self.engines.get("moss")
+            if moss is not None:
+                moss.ensure_voice_codes_async(audio_path)
+        except Exception as e:
+            print(f"[TTS] 预计算 MOSS 音色 codes 失败(忽略): {e}")
+
     async def speak(self, text, voice=None):
         engine = self.get_current_engine()
         return await engine.speak(clean_for_tts(text or ""), voice)

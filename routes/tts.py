@@ -298,6 +298,9 @@ async def add_custom_voice(name: str = Form(...), ref_text: str = Form(""), file
     if os.path.exists(temp_path):
         os.remove(temp_path)
 
+    # 后台预计算 MOSS 克隆 codes（CPU 编码一次落盘；接口立即返回，不阻塞上传）
+    tts_manager.precompute_moss_voice_codes(voice["audio_path"])
+
     return {"status": "ok", "voice": voice}
 
 

@@ -166,6 +166,11 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
         # 加载代数：unload 时 +1，使仍在后台进行的加载任务完成后自弃，
         # 避免模型在"卸载"之后被加载线程赋值回来（幽灵模型占用显存）
         self._gen = 0
+        # 合成代数：speak/speak_streaming 每次 +1（stop 也 +1）。
+        # 后台生成线程持有自己那一代的编号，代数不一致即退出，
+        # 避免打断后旧线程因 is_playing 被新请求重新置 True 而复活（幽灵线程抢占 GPU）
+        self._speak_gen = 0
+        self._speak_gen_lock = threading.Lock()
 
     def _load_model_sync(self):
         """同步加载模型"""
@@ -280,13 +285,16 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
         await asyncio.to_thread(self._load_model_sync)
         return self.model is not None
 
-    def _generate_audio_sync(self, text, ref_audio, ref_text):
+    def _generate_audio_sync(self, text, ref_audio, ref_text, sgen=None):
         """同步生成音频（非流式，一次性获取完整音频）"""
         chunks = split_text_first_short(text)
 
         for chunk in chunks:
             if not chunk.strip():
                 continue
+            # 合成代数已变更（被打断/新请求）则停止
+            if sgen is not None and sgen != self._speak_gen:
+                break
             if not self.is_playing:
                 break
 
@@ -307,6 +315,9 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
     async def speak(self, text, voice_id=None, ref_audio=None, ref_text=None):
         """合成语音（非流式，返回文件路径）"""
         self.is_playing = True
+        with self._speak_gen_lock:
+            self._speak_gen += 1
+            sgen = self._speak_gen
         output_path = os.path.join(self.audio_dir, "current_audio.wav")
 
         try:
@@ -334,7 +345,7 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
             # 在后台线程生成音频
             all_audio = []
             def collect_audio():
-                for chunk in self._generate_audio_sync(text, use_ref_audio, use_ref_text):
+                for chunk in self._generate_audio_sync(text, use_ref_audio, use_ref_text, sgen=sgen):
                     all_audio.append(chunk)
             await asyncio.to_thread(collect_audio)
 
@@ -358,6 +369,10 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
         """流式合成语音（后台线程生成，不阻塞事件循环）"""
         self.is_playing = True
         import time as _time
+
+        with self._speak_gen_lock:
+            self._speak_gen += 1
+            sgen = self._speak_gen
 
         try:
             t0 = _time.perf_counter()
@@ -396,7 +411,7 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
                 chunk_idx = 0
                 try:
                     for chunk in chunks:
-                        if not chunk or not chunk.strip() or not self.is_playing:
+                        if not chunk or not chunk.strip() or sgen != self._speak_gen:
                             break
                         audio_iter = self.model.generate_voice_clone_streaming(
                             text=chunk,
@@ -408,7 +423,7 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
                             non_streaming_mode=False,
                         )
                         for audio_chunk, sr, timing in audio_iter:
-                            if not self.is_playing:
+                            if sgen != self._speak_gen:
                                 break
                             now = _time.perf_counter()
                             audio_chunk = np.asarray(audio_chunk, dtype=np.float32).squeeze()
@@ -442,8 +457,13 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
             import traceback
             print(f"[Qwen3 Clone] 流式生成失败: {e}")
             traceback.print_exc()
-
-        self.is_playing = False
+        finally:
+            # 消费端退出（正常完成 / 打断 / 客户端断开）都作废本次合成代数，
+            # 后台线程在下一个边界自行退出，不会残留幽灵线程
+            with self._speak_gen_lock:
+                if self._speak_gen == sgen:
+                    self._speak_gen += 1
+                    self.is_playing = False
 
     def set_ref_audio(self, ref_audio, ref_text=""):
         """设置参考音频"""
@@ -481,6 +501,9 @@ class Qwen3CloneTTSEngine(BaseTTSEngine):
         return {"name": "声音克隆", "description": "使用参考音频克隆声音"}
 
     def stop(self):
+        # 合成代数 +1：正在跑的生成线程在下一个边界立即退出
+        with self._speak_gen_lock:
+            self._speak_gen += 1
         self.is_playing = False
 
     def unload(self):

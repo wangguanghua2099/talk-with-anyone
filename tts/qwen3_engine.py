@@ -155,6 +155,11 @@ class Qwen3TTSEngine(BaseTTSEngine):
         # 加载代数：unload 时 +1，使仍在后台进行的加载任务完成后自弃，
         # 避免模型在"卸载"之后被加载线程赋值回来（幽灵模型占用显存）
         self._gen = 0
+        # 合成代数：speak_streaming 每次 +1（stop 也 +1）。
+        # 后台生成线程持有自己那一代的编号，代数不一致即退出，
+        # 避免打断后旧线程因 is_playing 被新请求重新置 True 而复活（幽灵线程抢占 GPU）
+        self._speak_gen = 0
+        self._speak_gen_lock = threading.Lock()
 
     def _load_model_sync(self):
         gen = self._gen
@@ -297,6 +302,10 @@ class Qwen3TTSEngine(BaseTTSEngine):
         self.is_playing = True
         import time as _time
 
+        with self._speak_gen_lock:
+            self._speak_gen += 1
+            sgen = self._speak_gen
+
         try:
             t0 = _time.perf_counter()
             if not await self._ensure_model():
@@ -327,7 +336,7 @@ class Qwen3TTSEngine(BaseTTSEngine):
 
                 chunk_idx = 0
                 for item in audio_iter:
-                    if not self.is_playing:
+                    if sgen != self._speak_gen:
                         break
                     now = _time.perf_counter()
                     if isinstance(item, tuple) and len(item) >= 2:
@@ -365,8 +374,13 @@ class Qwen3TTSEngine(BaseTTSEngine):
             import traceback
             print(f"[Qwen3 TTS] 流式生成失败: {e}")
             traceback.print_exc()
-
-        self.is_playing = False
+        finally:
+            # 消费端退出（正常完成 / 打断 / 客户端断开）都作废本次合成代数，
+            # 后台线程在下一个边界自行退出，不会残留幽灵线程
+            with self._speak_gen_lock:
+                if self._speak_gen == sgen:
+                    self._speak_gen += 1
+                    self.is_playing = False
 
     def preload(self):
         if self._load_complete or self._loading:
@@ -382,6 +396,9 @@ class Qwen3TTSEngine(BaseTTSEngine):
         return QWEN3_VOICES.get(voice_id, None)
 
     def stop(self):
+        # 合成代数 +1：正在跑的生成线程在下一个边界立即退出
+        with self._speak_gen_lock:
+            self._speak_gen += 1
         self.is_playing = False
 
     def unload(self):

@@ -12,6 +12,13 @@ VOICES_FILE = os.path.join(CUSTOM_VOICES_DIR, "voices.json")
 
 TARGET_SR = 24000
 
+MOSS_CODES_SUFFIX = ".moss_codes.npz"
+
+
+def moss_codes_path(audio_path: str) -> str:
+    """MOSS 克隆 prompt codes 侧车文件路径（与参考音频同目录同名）"""
+    return str(audio_path) + MOSS_CODES_SUFFIX
+
 
 def normalize_audio(input_path: str, output_path: str):
     """将音频转换为 mono 24000Hz 16-bit WAV"""
@@ -87,10 +94,37 @@ class CustomVoiceManager:
                 audio_path = v.get("audio_path", "")
                 if audio_path and os.path.exists(audio_path):
                     os.remove(audio_path)
+                codes_path = moss_codes_path(audio_path) if audio_path else ""
+                if codes_path and os.path.exists(codes_path):
+                    os.remove(codes_path)
                 self.voices.pop(i)
                 self._save()
                 return True
         return False
+
+    @staticmethod
+    def save_moss_codes(audio_path: str, mtime: float, codes) -> None:
+        """把 MOSS prompt_audio_codes 落盘到侧车文件（音频被替换后按 mtime 失效）"""
+        np.savez_compressed(
+            moss_codes_path(audio_path),
+            codes=np.asarray(codes, dtype=np.int32),
+            mtime=np.float64(mtime),
+        )
+
+    @staticmethod
+    def load_moss_codes(audio_path: str, mtime: float):
+        """读取侧车 codes；文件不存在或音频已更新（mtime 不符）返回 None"""
+        path = moss_codes_path(audio_path)
+        if not os.path.exists(path):
+            return None
+        try:
+            with np.load(path) as data:
+                if float(data["mtime"]) != float(mtime):
+                    return None
+                return data["codes"].tolist()
+        except Exception as e:
+            print(f"[CustomVoice] 读取 MOSS codes 失败，将重新编码: {e}")
+            return None
 
     def get_all(self) -> list:
         """获取所有自定义音色"""

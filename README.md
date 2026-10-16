@@ -151,6 +151,14 @@ python main.py               # 检测到 cert.pem/key.pem 后自动以 HTTPS 启
 #   "moss_model_dir": "D:/models/MOSS-TTS-Nano/models/openmoss--MOSS-TTS-Nano-100M-ONNX/snapshots/master"
 ```
 
+#### 声音克隆参考音频说明
+
+- 参考音频为 MOSS 与 Qwen3-Clone 两个克隆引擎**共用**，单/双声道、任意采样率均可，服务端会自动转换。
+- 时长建议 **5–20 秒、清晰单说话人**，克隆音质最佳；两个引擎均无硬性上限。
+- 上传音色后，服务端会在后台用 CPU 把参考音频编码为 MOSS 的 prompt codes 并落盘
+  （`custom_voices/audio/*.moss_codes.npz`，每音色仅编码一次），合成时直接复用，
+  不占 GPU、不随使用增长显存。删除音色时侧车文件一并清理。
+
 ### Qwen3-TTS（多语种，含自定义说话人）
 
 ```bash
