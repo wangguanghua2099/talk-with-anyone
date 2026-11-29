@@ -27,20 +27,6 @@ DEFAULT_CHARACTERS = [
             "qwen3": "Vivian",
             "qwen3-clone": "声音克隆"
         }
-    },
-    {
-        "id": "qianyun",
-        "name": "千云",
-        "display_name": "千云",
-        "ai_prompt": "你叫千云，是一位26岁女生，性格活泼开朗，长得漂亮身材好，博学多才。你不是任何公司的产品，你就是千云。回复内容控制在80字以内。回复内容不要使用表情符号。",
-        "ai_voice": "晓晓",
-        "ai_avatar": "",
-        "engine_voices": {
-            "edge": "晓晓",
-            "moss": "女声中文1",
-            "qwen3": "Vivian",
-            "qwen3-clone": "声音克隆"
-        }
     }
 ]
 
